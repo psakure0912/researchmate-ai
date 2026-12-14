@@ -51,22 +51,28 @@ function DocumentsContent() {
   const loadData = React.useCallback(async () => {
     try {
       const [wsData, docsData] = await Promise.all([
-        apiRequest<Workspace[]>("/api/v1/workspaces").catch(() => []),
+        apiRequest<Workspace[]>("/api/v1/workspaces"),
         apiRequest<ResearchDocument[]>(
           selectedWorkspaceId
             ? `/api/v1/documents?workspace_id=${selectedWorkspaceId}`
             : "/api/v1/documents"
-        ).catch(() => []),
+        ),
       ]);
       setWorkspaces(wsData);
       if (!selectedWorkspaceId && wsData.length > 0) {
         setSelectedWorkspaceId(wsData[0].id);
       }
       setDocuments(docsData);
+    } catch (err) {
+      toast({
+        kind: "error",
+        title: "Could not load documents",
+        description: err instanceof Error ? err.message : "Backend unavailable.",
+      });
     } finally {
       setLoading(false);
     }
-  }, [selectedWorkspaceId]);
+  }, [selectedWorkspaceId, toast]);
 
   React.useEffect(() => {
     loadData();

@@ -21,6 +21,17 @@ function LoginForm() {
   const [oauthLoading, setOauthLoading] = React.useState(false);
 
   const redirectTo = searchParams.get("redirectTo") || "/dashboard";
+  const authError = searchParams.get("error_description") || searchParams.get("error");
+
+  React.useEffect(() => {
+    if (authError) {
+      toast({
+        kind: "error",
+        title: "Authentication error",
+        description: authError,
+      });
+    }
+  }, [authError, toast]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();

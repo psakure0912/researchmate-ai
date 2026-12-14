@@ -53,6 +53,7 @@ async def get_or_generate_summary(
         summary_data = ResearchAnalysisService(settings).summarize_document(
             user_id=user.id,
             doc_record=doc,
+            sb=sb,
         )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc))

@@ -51,9 +51,9 @@ export default function DashboardPage() {
         }
 
         const [wsData, docsData, sessionsData] = await Promise.all([
-          apiRequest<Workspace[]>("/api/v1/workspaces").catch(() => []),
-          apiRequest<ResearchDocument[]>("/api/v1/documents").catch(() => []),
-          apiRequest<ResearchSession[]>("/api/v1/chat/sessions").catch(() => []),
+          apiRequest<Workspace[]>("/api/v1/workspaces"),
+          apiRequest<ResearchDocument[]>("/api/v1/documents"),
+          apiRequest<ResearchSession[]>("/api/v1/chat/sessions"),
         ]);
 
         setWorkspaces(wsData);

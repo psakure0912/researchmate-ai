@@ -19,6 +19,39 @@ async function getAccessToken(): Promise<string | null> {
   return session?.access_token ?? null;
 }
 
+async function fetchWithColdStartRetry(
+  url: string,
+  init: RequestInit,
+  canRetry: boolean
+): Promise<Response> {
+  const maxAttempts = canRetry ? 3 : 1;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      if (canRetry && [502, 503, 504].includes(res.status) && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt * 2000));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt * 2000));
+        continue;
+      }
+    }
+  }
+
+  throw new ApiError(
+    lastError instanceof Error && lastError.message !== "Failed to fetch"
+      ? lastError.message
+      : "Backend server is waking up or unreachable. Please try again in a few seconds.",
+    503
+  );
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {}
@@ -33,10 +66,15 @@ export async function apiRequest<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const method = (options.method || "GET").toUpperCase();
+  const res = await fetchWithColdStartRetry(
+    `${API_BASE}${path}`,
+    {
+      ...options,
+      headers,
+    },
+    method === "GET" || method === "HEAD"
+  );
 
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;

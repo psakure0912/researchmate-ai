@@ -53,6 +53,7 @@ async def generate_literature_review(
         rows = ResearchAnalysisService(settings).generate_literature_review(
             user_id=user.id,
             doc_records=docs,
+            sb=sb,
         )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc))

@@ -53,6 +53,7 @@ async def generate_gap_report(
         report_data = ResearchAnalysisService(settings).generate_gap_analysis(
             user_id=user.id,
             doc_records=docs,
+            sb=sb,
         )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc))

@@ -21,10 +21,14 @@ class ResearchAnalysisService:
         self,
         user_id: str,
         doc_record: Dict[str, Any],
+        sb: Any = None,
     ) -> Dict[str, Any]:
         doc_id = doc_record["id"]
         title = doc_record["title"]
         text = self.rag.get_document_representative_text(user_id=user_id, document_id=doc_id)
+        if not text and sb is not None:
+            self.rag.ensure_documents_indexed(sb=sb, user_id=user_id, doc_records=[doc_record])
+            text = self.rag.get_document_representative_text(user_id=user_id, document_id=doc_id)
         if not text:
             raise ValueError("No indexed text chunks found for this document.")
 
@@ -44,7 +48,10 @@ class ResearchAnalysisService:
         self,
         user_id: str,
         doc_records: List[Dict[str, Any]],
+        sb: Any = None,
     ) -> List[Dict[str, Any]]:
+        if sb is not None:
+            self.rag.ensure_documents_indexed(sb=sb, user_id=user_id, doc_records=doc_records)
         paper_blocks: List[str] = []
         for doc in doc_records:
             excerpt = self.rag.get_document_representative_text(
@@ -77,7 +84,10 @@ class ResearchAnalysisService:
         self,
         user_id: str,
         doc_records: List[Dict[str, Any]],
+        sb: Any = None,
     ) -> Dict[str, Any]:
+        if sb is not None:
+            self.rag.ensure_documents_indexed(sb=sb, user_id=user_id, doc_records=doc_records)
         paper_blocks: List[str] = []
         for doc in doc_records:
             excerpt = self.rag.get_document_representative_text(

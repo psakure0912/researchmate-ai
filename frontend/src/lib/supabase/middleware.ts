@@ -45,15 +45,27 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
   const pathname = request.nextUrl.pathname;
   const isProtected = PROTECTED_PREFIXES.some((prefix) =>
     pathname.startsWith(prefix)
   );
   const isAuthPage = AUTH_ROUTES.some((route) => pathname.startsWith(route));
+
+  // Public pages like "/" do not require a blocking Supabase auth round-trip.
+  if (!isProtected && !isAuthPage) {
+    return supabaseResponse;
+  }
+
+  let user = null;
+  try {
+    const authPromise = supabase.auth.getUser().then((res) => res.data.user);
+    const timeoutPromise = new Promise<null>((resolve) =>
+      setTimeout(() => resolve(null), 6000)
+    );
+    user = await Promise.race([authPromise, timeoutPromise]);
+  } catch {
+    user = null;
+  }
 
   if (!user && isProtected) {
     const loginUrl = request.nextUrl.clone();

@@ -132,6 +132,18 @@ async def ask_question(
     ).execute()
 
     rag = RAGPipeline(settings)
+    docs_query = (
+        sb.table("documents")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("workspace_id", workspace_id)
+        .eq("processing_status", "ready")
+    )
+    if payload.document_ids:
+        docs_query = docs_query.in_("id", payload.document_ids)
+    ready_docs = docs_query.execute().data or []
+    rag.ensure_documents_indexed(sb=sb, user_id=user.id, doc_records=ready_docs)
+
     try:
         answer, citations = rag.answer_question(
             user_id=user.id,

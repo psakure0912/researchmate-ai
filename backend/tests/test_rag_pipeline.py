@@ -90,3 +90,37 @@ def test_rag_indexing_and_tenant_isolation(tmp_path: Path):
     assert len(citations) >= 1
     assert citations[0]["document_title"] == "Attention Study"
     assert citations[0]["page_number"] in (1, 4)
+
+
+def test_rag_retries_on_rate_limit(tmp_path: Path, monkeypatch):
+    settings = Settings(
+        CHROMA_MODE="persistent",
+        CHROMA_PERSIST_DIR=str(tmp_path / "chroma_retry"),
+        CHROMA_COLLECTION_NAME="test_retry_collection",
+        GEMINI_API_KEY="dummy-for-unit-test",
+    )
+    rag = RAGPipeline(settings)
+    rag._get_embeddings = lambda: DeterministicTestEmbeddings()
+
+    monkeypatch.setattr("app.services.rag_pipeline.time.sleep", lambda _secs: None)
+    calls = {"count": 0}
+    store = rag._get_vector_store()
+    original_add = store.add_documents
+
+    def flaky_add_documents(*, documents, ids):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("429 Quota exceeded. Please retry in 1.5s.")
+        return original_add(documents=documents, ids=ids)
+
+    monkeypatch.setattr(store, "add_documents", flaky_add_documents)
+    count = rag.index_document(
+        user_id="user-retry",
+        workspace_id="ws-retry",
+        document_id="doc-retry",
+        document_title="Retry Paper",
+        pages=[ExtractedPage(page_number=1, text="Transformer attention benchmarks.")],
+    )
+    assert count == 1
+    assert calls["count"] == 2
+    assert rag.has_document_chunks("user-retry", "doc-retry") is True

@@ -1,3 +1,5 @@
+import re
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import chromadb
@@ -9,7 +11,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from app.core.config import Settings
 from app.core.logging import logger
 from app.services.llm_service import GeminiLLMService
-from app.services.pdf_processor import ExtractedPage
+from app.services.pdf_processor import ExtractedPage, extract_pdf_pages
 
 
 RAG_SYSTEM_PROMPT = """You are ResearchMate AI, a rigorous academic research assistant.
@@ -30,8 +32,8 @@ class RAGPipeline:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.splitter = RecursiveCharacterTextSplitter(
-            chunk_size=1000,
-            chunk_overlap=180,
+            chunk_size=1600,
+            chunk_overlap=200,
             separators=["\n\n", "\n", ". ", " ", ""],
         )
         self.llm = GeminiLLMService(settings)
@@ -83,6 +85,40 @@ class RAGPipeline:
             )
         return self._vector_store
 
+    def _is_rate_limit_error(self, exc: Exception) -> bool:
+        msg = str(exc).lower()
+        return "429" in msg or "resource_exhausted" in msg or "quota" in msg or "rate limit" in msg
+
+    def _retry_delay_seconds(self, exc: Exception, attempt: int) -> float:
+        match = re.search(r"retry\s+in\s+([0-9]+(?:\.[0-9]+)?)s", str(exc), re.IGNORECASE)
+        if match:
+            return min(max(float(match.group(1)) + 1.0, 5.0), 65.0)
+        return min(15.0 * attempt, 45.0)
+
+    def _add_documents_with_retry(
+        self,
+        store: Chroma,
+        docs: List[Document],
+        ids: List[str],
+    ) -> None:
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            try:
+                store.add_documents(documents=docs, ids=ids)
+                return
+            except Exception as exc:
+                if self._is_rate_limit_error(exc) and attempt < max_attempts:
+                    delay = self._retry_delay_seconds(exc, attempt)
+                    logger.warning(
+                        "Embedding rate limit hit (attempt %d/%d). Waiting %.1fs...",
+                        attempt,
+                        max_attempts,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise
+
     def index_document(
         self,
         user_id: str,
@@ -120,10 +156,11 @@ class RAGPipeline:
             raise ValueError("Document produced zero indexable text chunks.")
 
         store = self._get_vector_store()
-        batch_size = 50
+        batch_size = 35
         for start in range(0, len(docs_to_index), batch_size):
-            store.add_documents(
-                documents=docs_to_index[start : start + batch_size],
+            self._add_documents_with_retry(
+                store=store,
+                docs=docs_to_index[start : start + batch_size],
                 ids=chunk_ids[start : start + batch_size],
             )
 
@@ -135,6 +172,61 @@ class RAGPipeline:
             workspace_id,
         )
         return len(docs_to_index)
+
+    def has_document_chunks(self, user_id: str, document_id: str) -> bool:
+        """Check whether ChromaDB currently holds chunks for a document."""
+        try:
+            client = self._get_chroma_client()
+            collection = client.get_or_create_collection(self.settings.CHROMA_COLLECTION_NAME)
+            res = collection.get(
+                where={"$and": [{"user_id": user_id}, {"document_id": document_id}]},
+                limit=1,
+                include=[],
+            )
+            return bool(res.get("ids"))
+        except Exception as exc:
+            logger.warning("Failed checking Chroma chunks for %s: %s", document_id, exc)
+            return False
+
+    def ensure_documents_indexed(
+        self,
+        sb: Any,
+        user_id: str,
+        doc_records: List[Dict[str, Any]],
+    ) -> None:
+        """Re-index ready documents from Supabase Storage if local/ephemeral Chroma lost vectors."""
+        if sb is None or not doc_records:
+            return
+        for doc in doc_records:
+            if doc.get("processing_status") != "ready":
+                continue
+            doc_id = doc.get("id")
+            storage_path = doc.get("storage_path")
+            workspace_id = doc.get("workspace_id")
+            if not doc_id or not storage_path or not workspace_id:
+                continue
+            if self.has_document_chunks(user_id=user_id, document_id=doc_id):
+                continue
+            try:
+                file_bytes = sb.storage.from_(self.settings.SUPABASE_STORAGE_BUCKET).download(
+                    storage_path
+                )
+                if not file_bytes:
+                    continue
+                extracted = extract_pdf_pages(
+                    file_bytes,
+                    fallback_title=doc.get("title") or doc.get("file_name") or "Research Paper",
+                )
+                self.index_document(
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    document_id=doc_id,
+                    document_title=doc.get("title") or extracted.title,
+                    pages=extracted.pages,
+                )
+                logger.info("Re-indexed missing Chroma vectors for document %s", doc_id)
+            except Exception as exc:
+                logger.warning("Auto re-index failed for %s: %s", doc_id, exc)
 
     def delete_document_vectors(self, user_id: str, document_id: str) -> None:
         """Remove all vector chunks belonging to a deleted document."""
